@@ -1,0 +1,4 @@
+obs_date,location_code,location_name,weather_label,rainfall_mm,temp_c,warning_level,source_name,source_url
+2019-01-01,KUL,Greater Kuala Lumpur,RAIN,12.4,29.1,NONE,MET Malaysia,https://www.met.gov.my/
+2019-01-02,KUL,Greater Kuala Lumpur,CLOUDY,0.0,30.2,NONE,MET Malaysia,https://www.met.gov.my/
+2019-06-05,KUL,Greater Kuala Lumpur,RAIN,21.5,28.3,YELLOW,MET Malaysia,https://www.met.gov.my/

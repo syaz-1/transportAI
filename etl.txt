@@ -1,0 +1,79 @@
+You are a data engineer.
+
+Build ETL pipeline for TransitGPT Malaysia.
+
+---
+
+# IMPORTANT ARCHITECTURE CHANGE
+
+Data is NOT inserted directly into Oracle.
+
+Instead, data must be sent to an MCP Server (Model Context Protocol server) which handles database insertion.
+
+---
+
+# PROJECT STRUCTURE
+
+Create folder:
+etl/
+ ├── etl.py
+ ├── api_client.py
+ ├── mcp_client.py
+ ├── config.py
+
+---
+
+# DATA SOURCE
+
+https://api.data.gov.my/data-catalogue?id=ridership_headline&limit=365
+
+---
+
+# TASKS
+
+1. Fetch API data using requests
+2. Convert JSON → pandas DataFrame
+3. Normalize using melt:
+   RIDERSHIP_DATE | MODE_NAME | RIDERSHIP
+4. Clean null values
+5. Prepare payload for MCP server
+
+---
+
+# MCP INTEGRATION (IMPORTANT)
+
+Create MCP client that:
+
+- sends POST request to MCP server
+- endpoint example: /insert-ridership
+- payload format:
+
+{
+  "date": "...",
+  "mode_name": "...",
+  "ridership": ...
+}
+
+OR batch format:
+{
+  "rows": [
+    {"date": "...", "mode_name": "...", "ridership": 123}
+  ]
+}
+
+---
+
+# REQUIREMENTS
+
+- DO NOT insert into Oracle directly
+- Only communicate with MCP server
+- Add retry mechanism for failed requests
+- Log success/failure responses
+
+---
+
+# OUTPUT
+
+Generate:
+- ETL pipeline using MCP server integration
+- clean modular structure

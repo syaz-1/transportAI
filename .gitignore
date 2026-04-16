@@ -1,0 +1,39 @@
+# Local virtual environments
+.venv/
+.venv39/
+venv/
+
+# Python cache and test artifacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Node and frontend build output
+node_modules/
+dist/
+.vite/
+
+# Runtime logs and PID files
+*.log
+*.pid
+
+# Local environment files
+backend/.env
+backend/.env.*
+!backend/.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+
+# Local tool/session artifacts
+.codex
+codex_session
+
+# Secret-bearing local reference docs
+AGENTS.md
+CLAUDE.md
+20260416-db-connection-guide.md
+
+# OS/editor noise
+.DS_Store

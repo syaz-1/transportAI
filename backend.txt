@@ -1,0 +1,83 @@
+You are a senior backend engineer.
+
+Build FastAPI backend for:
+
+“TransitGPT Malaysia – AI Transport Copilot MVP”
+
+---
+
+# PROJECT STRUCTURE (IMPORTANT)
+
+Create modular backend:
+
+backend/
+ ├── main.py
+ ├── db/
+ │    ├── connection.py
+ ├── routes/
+ │    ├── chat.py
+ │    ├── ingest.py
+ │    ├── health.py
+ ├── services/
+ │    ├── llm_service.py
+ │    ├── sql_service.py
+ │    ├── insight_service.py
+ ├── models/
+ │    ├── request_models.py
+
+---
+
+# CORE FLOW
+
+User question → Oracle GenAI → SQL → Oracle DB → Oracle GenAI → insight → response
+
+---
+
+# ENDPOINTS
+
+## POST /chat
+- input: user question
+- output:
+  - sql
+  - answer
+  - insights
+  - chart data
+  - KPIs
+
+## POST /ingest
+- fetch API
+- normalize data
+- insert into Oracle DB
+
+## GET /health
+
+---
+
+# GENAI RULES
+
+SQL generation:
+- only RIDERSHIP table
+- return ONLY SQL
+
+Insight generation:
+- simple English
+- no SQL jargon
+
+---
+
+# REQUIREMENTS
+
+- environment variables for DB credentials
+- Oracle connection module
+- batch-safe queries
+- clean architecture
+
+---
+
+# OUTPUT
+
+Full backend project with modular structure
+IMPORTANT:
+- Data ingestion must NOT directly insert into Oracle
+- Backend /ingest endpoint must call MCP server instead
+- MCP server handles all database writes

@@ -1,0 +1,4 @@
+event_date,mode_name,event_type,severity,description,source_name,source_url
+2019-01-07,RAIL_LRT_KJ,Service Delay,Medium,Peak-hour signal delay reported on selected segments,MyRapid,https://myrapid.com.my/
+2019-06-04,RAIL_MRT_KAJANG,Service Advisory,Low,Holiday eve advisory for increased ridership,MyRapid,https://myrapid.com.my/
+2019-09-16,BUS_RAPID_KL,Service Adjustment,Low,Malaysia Day timetable adjustment,MyRapid,https://myrapid.com.my/

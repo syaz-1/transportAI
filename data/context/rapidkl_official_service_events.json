@@ -1,0 +1,56 @@
+[
+  {
+    "event_date": "2026-01-23",
+    "mode_name": "RAIL_MRT_PJY",
+    "event_type": "Technical Incident",
+    "severity": "Medium",
+    "description": "Train 210 emergency brake event after an obstacle derailment detector alarm triggered due to a torn cable inside the sensing unit housing, between UPM and Taman Equine stations.",
+    "source_name": "Rapid Rail Performance Update (MyRapid)",
+    "source_url": "https://myrapid.com.my/rapid-rail-performance/"
+  },
+  {
+    "event_date": "2026-02-08",
+    "mode_name": "RAIL_LRT_KJ",
+    "event_type": "Facilities Maintenance",
+    "severity": "Low",
+    "description": "Kelana Jaya Line reported one faulty lift with OEM rectification targeted for early February 2026.",
+    "source_name": "Rapid Rail Performance Update (MyRapid)",
+    "source_url": "https://myrapid.com.my/rapid-rail-performance/"
+  },
+  {
+    "event_date": "2026-02-08",
+    "mode_name": "RAIL_MRT_PJY",
+    "event_type": "Facilities Maintenance",
+    "severity": "Low",
+    "description": "Putrajaya Line reported one faulty lift with OEM rectification targeted for mid February 2026.",
+    "source_name": "Rapid Rail Performance Update (MyRapid)",
+    "source_url": "https://myrapid.com.my/rapid-rail-performance/"
+  },
+  {
+    "event_date": "2026-02-08",
+    "mode_name": "RAIL_LRT_AMPANG",
+    "event_type": "Facilities Maintenance",
+    "severity": "Low",
+    "description": "Ampang Line reported two faulty escalators undergoing rectification targeted for mid and end February 2026.",
+    "source_name": "Rapid Rail Performance Update (MyRapid)",
+    "source_url": "https://myrapid.com.my/rapid-rail-performance/"
+  },
+  {
+    "event_date": "2026-02-18",
+    "mode_name": "RAIL_LRT_KJ",
+    "event_type": "Service Restoration",
+    "severity": "Medium",
+    "description": "Ask Rapid KL reported that repair work for technical issues between Gombak and KLCC had been completed, shuttle train services were terminated, and frequency adjustments were underway before resuming normal operations.",
+    "source_name": "Ask Rapid KL (Official X)",
+    "source_url": "https://x.com/askrapidkl/status/2024291022390558996"
+  },
+  {
+    "event_date": "2026-02-26",
+    "mode_name": "RAIL_LRT_KJ",
+    "event_type": "Service Advisory",
+    "severity": "Low",
+    "description": "Rapid KL advised that peak-hour congestion was expected at interchange and connecting stations, with alternative train routes suggested for passengers at KL Sentral, KLCC, Ampang Park, Pasar Seni, Dang Wangi, and Masjid Jamek.",
+    "source_name": "MyRapid Official Website",
+    "source_url": "https://myrapid.com.my/service-update-2/"
+  }
+]

@@ -75,24 +75,14 @@
 
 ### Demo and Presentation Pack
 
-- Added a UI-first demo guide:
-  - `docs/demo/demo_use_cases.md`
-- Added a browser-based presenter guide:
-  - `docs/demo/presenter_script.md`
-- Added a repeatable internal demo validation script:
-  - `backend/scripts/test_demo_showcase.sh`
+- Separated public project documentation from private demo and rehearsal material.
 - Adjusted the demo flow to use the most stable tested conversational path for live presentation.
-- Explicitly separated:
-  - live browser demo flow for judges or stakeholders
-  - internal shell-based validation for rehearsal only
+- Kept live browser walkthrough material separate from internal rehearsal notes.
 
 ### Verification
 
+- Re-ran internal regression and rehearsal checks for the updated demo and feedback flow.
 - Re-ran and passed:
-  - `bash backend/scripts/test_text_only_chat.sh`
-  - `./backend/scripts/test_conversational_chat.sh`
-  - `bash backend/scripts/test_mixed_context_chat.sh`
-  - `bash backend/scripts/test_demo_showcase.sh`
   - `npm run build`
 - Verified:
   - normal `/chat` still works after feedback-route changes
@@ -127,11 +117,9 @@
 
 ### Verification
 
-- Added `backend/scripts/test_relationship_chat.sh` for relationship-analysis regression coverage.
+- Added private regression coverage for relationship-analysis behavior.
+- Re-ran internal regression checks for relationship-analysis behavior.
 - Re-ran:
-  - `./backend/scripts/test_relationship_chat.sh`
-  - `./backend/scripts/test_conversational_chat.sh`
-  - `./backend/scripts/test_behavior_switch_chat.sh`
   - `npm run build`
 
 ## 2026-04-16 (Python Oracle Runtime, OD Support, Benchmark)
@@ -294,8 +282,7 @@
 ### Operations and Testing
 - Added backend safe restart helper:
   - `backend/scripts/start_backend_9000.sh`
-- Added context behavior smoke test helper:
-  - `backend/scripts/test_context_chat.sh`
+- Added internal smoke-test helpers for repeatable validation.
 - Added repeatable 2019 context CSV loader:
   - `backend/etl/context_loader.py`
   - `backend/scripts/load_context_2019.py`

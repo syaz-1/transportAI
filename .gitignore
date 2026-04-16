@@ -34,6 +34,7 @@ codex_session
 AGENTS.md
 CLAUDE.md
 20260416-db-connection-guide.md
+docs/demo/
 
 # OS/editor noise
 .DS_Store

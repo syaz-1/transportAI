@@ -197,10 +197,7 @@ transportAI/
 
     scripts/
       start_backend_9000.sh            # Safe backend restart helper
-      test_context_chat.sh             # Context-focused smoke test
-      test_conversational_chat.sh      # Single-session conversational regression
-      test_behavior_switch_chat.sh     # Context-switch regression across mode, station, and trend intents
-      test_relationship_chat.sh        # Relationship-analysis regression for station-vs-network questions
+      ...                              # Internal helper and validation scripts
       validate_ingest_idempotency.py   # Ingest consistency check
 
   frontend/
@@ -402,50 +399,11 @@ Example chat request:
 }
 ```
 
-Quick context smoke test (health + why/suggestion/monthly behavior):
-
-```bash
-./backend/scripts/test_context_chat.sh
-```
-
-Quick conversational regression (single-session carry-forward across trend, mode, station, count, and scope changes):
-
-```bash
-./backend/scripts/test_conversational_chat.sh
-```
-
 If you replace the starter weather/service CSVs with fuller 2019 extracts, reload them with:
 
 ```bash
 python -m backend.scripts.load_context_2019
 ```
-
-## Stakeholder Demo Script
-
-Use these in order during demo:
-
-1. `Can you show me the trend for last month?`
-- Expected: answer stays natural; dashboard shows daily trend with scope label `last month`.
-
-2. `Which mode is the busiest?`
-- Expected: answer carries forward `last month`; dashboard switches to a mode result.
-
-3. `Show it weekly.`
-- Expected: app keeps the same month scope and converts the previous mode result into a weekly trend.
-
-4. `Which station is the busiest?`
-- Expected: app switches to station-level OD data for the same carried scope.
-
-5. `Show the daily trend for AG07: Masjid Jamek.`
-- Expected: dashboard returns a station trend for the same scope.
-
-6. Click `New Chat`, then ask: `How many dates are in this dataset?`
-- Expected: fresh conversation context, direct count-style answer, and no inherited scope label.
-
-Demo tips:
-- Keep one `session_id` per conversation to preserve follow-up context.
-- Start a new `session_id` (or `New Chat`) when beginning a fresh scenario.
-- If a date-range question returns no data, verify loaded dataset date scope first.
 
 ## Documentation Index
 

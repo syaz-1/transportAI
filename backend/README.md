@@ -49,10 +49,7 @@ backend/
 
   scripts/
     start_backend_9000.sh
-    test_context_chat.sh
-    test_conversational_chat.sh
-    test_behavior_switch_chat.sh
-    test_relationship_chat.sh
+    ...
     validate_ingest_idempotency.py
 ```
 
@@ -186,24 +183,6 @@ Validation utility:
 
 ```bash
 python -m backend.scripts.validate_ingest_idempotency
-```
-
-Conversational regression:
-
-```bash
-./backend/scripts/test_conversational_chat.sh
-```
-
-Behavior-switch regression:
-
-```bash
-./backend/scripts/test_behavior_switch_chat.sh
-```
-
-Relationship-analysis regression:
-
-```bash
-./backend/scripts/test_relationship_chat.sh
 ```
 
 ## Endpoint Behavior

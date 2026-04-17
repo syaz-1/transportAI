@@ -50,7 +50,7 @@ const publicConfig = {
       'Main trip data covers 2020 to Mar 2026 and shows total passenger trips by transport mode or line for each date.',
     stationCoverage:
       import.meta.env.VITE_PUBLIC_DATASET_STATION_COVERAGE ||
-      'Station-level train data currently covers 2026 only (Jan 2026 to Apr 2026) and is used for questions about which stations are busiest.',
+      'Station-level train data currently covers Jan 2025 to 15 Apr 2026 and is used for busiest station, station trend, and station comparison questions.',
     source:
       import.meta.env.VITE_PUBLIC_DATASET_SOURCE ||
       'Data.gov.my public transport datasets, including total daily trips and Rapid Rail station-to-station daily trips.',

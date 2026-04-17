@@ -2,7 +2,7 @@ import logging
 import math
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from typing import Any, Optional
 
 from backend.db.connection import get_connection
 
@@ -48,6 +48,20 @@ WHEN MATCHED THEN
 WHEN NOT MATCHED THEN
     INSERT (RIDERSHIP_DATE, ORIGIN_STATION, DESTINATION_STATION, RIDERSHIP)
     VALUES (s.RIDERSHIP_DATE, s.ORIGIN_STATION, s.DESTINATION_STATION, s.RIDERSHIP)
+"""
+
+_RAPIDRAIL_OD_INSERT_SQL = """
+INSERT INTO RIDERSHIP_RAPIDRAIL_OD (
+    RIDERSHIP_DATE,
+    ORIGIN_STATION,
+    DESTINATION_STATION,
+    RIDERSHIP
+) VALUES (
+    TO_DATE(:ridership_date, 'YYYY-MM-DD'),
+    :origin_station,
+    :destination_station,
+    :ridership
+)
 """
 
 
@@ -131,8 +145,48 @@ def clear_rapidrail_od_table() -> int:
         conn.close()
 
 
+def get_rapidrail_od_date_bounds() -> tuple[Optional[date], Optional[date]]:
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            "SELECT MIN(RIDERSHIP_DATE), MAX(RIDERSHIP_DATE) FROM RIDERSHIP_RAPIDRAIL_OD"
+        )
+        min_date, max_date = cursor.fetchone()
+        return min_date, max_date
+    finally:
+        cursor.close()
+        conn.close()
+
+
+def has_rapidrail_od_rows_in_range(start_date: date, end_date: date) -> bool:
+    conn = get_connection()
+    cursor = conn.cursor()
+    try:
+        cursor.execute(
+            """
+            SELECT 1
+            FROM RIDERSHIP_RAPIDRAIL_OD
+            WHERE RIDERSHIP_DATE BETWEEN :start_date AND :end_date
+            FETCH FIRST 1 ROWS ONLY
+            """,
+            {"start_date": start_date, "end_date": end_date},
+        )
+        return cursor.fetchone() is not None
+    finally:
+        cursor.close()
+        conn.close()
+
+
 def upsert_rapidrail_od_batch(rows: list[dict[str, Any]]) -> int:
     inserted = _executemany(_RAPIDRAIL_OD_MERGE_SQL, rows)
     if inserted:
         logger.info("Rapid Rail OD upsert success via python-oracledb: rows=%s", inserted)
+    return inserted
+
+
+def insert_rapidrail_od_batch(rows: list[dict[str, Any]]) -> int:
+    inserted = _executemany(_RAPIDRAIL_OD_INSERT_SQL, rows)
+    if inserted:
+        logger.info("Rapid Rail OD insert success via python-oracledb: rows=%s", inserted)
     return inserted

@@ -27,6 +27,18 @@ class FeedbackResponse(BaseModel):
     status: str
 
 
+class DatasetCoverageItem(BaseModel):
+    loaded: bool
+    startDate: str = ""
+    endDate: str = ""
+    coverageText: str
+
+
+class DatasetCoverageResponse(BaseModel):
+    main: DatasetCoverageItem
+    station: DatasetCoverageItem
+
+
 class FeedbackReviewItem(BaseModel):
     feedback_id: str
     session_id: str

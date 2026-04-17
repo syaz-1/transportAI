@@ -9,7 +9,7 @@ from typing import Any, Callable, Optional
 from fastapi import APIRouter, HTTPException
 
 from backend.config import settings
-from backend.models.request_models import ChatRequest
+from backend.models.request_models import ChatRequest, DatasetCoverageResponse
 from backend.services.date_utils import (
     add_months,
     extract_date_bounds,
@@ -32,6 +32,8 @@ from backend.services.llm_service import (
     extract_requested_stations,
     classify_chat_intent,
     generate_answer,
+    generate_smalltalk_answer,
+    generate_unknown_answer,
     generate_station_sql,
     is_default_fallback_sql,
     question_targets_od_pair_data,
@@ -75,6 +77,7 @@ def _is_smalltalk_question(question: str) -> bool:
         "hi",
         "hello",
         "hey",
+        "hiya",
         "helo",
         "hai",
         "yo",
@@ -82,6 +85,8 @@ def _is_smalltalk_question(question: str) -> bool:
         "good morning",
         "good afternoon",
         "good evening",
+        "good to see you",
+        "nice to see you",
         "thanks",
         "thank you",
         "ok",
@@ -90,9 +95,91 @@ def _is_smalltalk_question(question: str) -> bool:
     if q in exact_phrases:
         return True
 
-    greeting_words = {"hi", "hello", "hey", "helo", "hai"}
+    greeting_words = {"hi", "hello", "hey", "hiya", "helo", "hai"}
+    friendly_address_words = {"team", "there", "all", "everyone", "guys", "friend", "friends"}
     tokens = [token for token in q.split(" ") if token]
-    return bool(tokens) and len(tokens) <= 3 and all(token in greeting_words for token in tokens)
+    return bool(tokens) and len(tokens) <= 3 and (
+        all(token in greeting_words for token in tokens)
+        or (
+            tokens[0] in greeting_words
+            and all(token in friendly_address_words for token in tokens[1:])
+        )
+    )
+
+
+def _is_unclear_question(question: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9\s]", " ", str(question or "").strip().lower())
+    normalized = re.sub(r"\s+", " ", normalized).strip()
+    if not normalized or _is_smalltalk_question(normalized):
+        return False
+
+    if any(char.isdigit() for char in normalized):
+        return False
+
+    if extract_requested_mode(normalized) or extract_requested_station(normalized):
+        return False
+
+    if question_targets_station_data(normalized) or question_targets_od_pair_data(normalized):
+        return False
+
+    tokens = [token for token in normalized.split(" ") if token]
+    if len(tokens) != 1:
+        return False
+
+    token = tokens[0]
+    if len(token) < 5:
+        return False
+
+    known_single_word_prompts = {
+        "ridership",
+        "coverage",
+        "dataset",
+        "datasets",
+        "station",
+        "stations",
+        "trend",
+        "trends",
+        "daily",
+        "weekly",
+        "monthly",
+        "yearly",
+        "help",
+        "busiest",
+        "lowest",
+        "highest",
+        "compare",
+        "comparison",
+        "analytics",
+        "insights",
+        "continue",
+        "repeat",
+        "again",
+        "thanks",
+    }
+    if token in known_single_word_prompts:
+        return False
+
+    if any(
+        marker in normalized
+        for marker in [
+            "what",
+            "which",
+            "show",
+            "trend",
+            "compare",
+            "mode",
+            "station",
+            "ridership",
+            "data",
+            "help",
+            "cover",
+            "define",
+            "mean",
+        ]
+    ):
+        return False
+
+    return True
 
 
 def _is_suggestion_question(question: str) -> bool:
@@ -111,6 +198,90 @@ def _is_suggestion_question(question: str) -> bool:
             "advice",
         ]
     )
+
+
+def _looks_like_analytics_request(question: str) -> bool:
+    lower_q = str(question or "").strip().lower()
+    if not lower_q:
+        return False
+
+    if question_has_explicit_date_scope(lower_q):
+        return True
+    if extract_requested_mode(lower_q) or extract_requested_station(lower_q):
+        return True
+    if question_targets_station_data(lower_q) or question_targets_od_pair_data(lower_q):
+        return True
+
+    return any(
+        token in lower_q
+        for token in [
+            "show",
+            "trend",
+            "compare",
+            "comparison",
+            "busiest",
+            "highest",
+            "lowest",
+            "top",
+            "monthly",
+            "weekly",
+            "daily",
+            "year",
+            "month",
+            "week",
+            "mode",
+            "station",
+            "ridership",
+            "usage",
+            "history",
+            "coverage",
+            "data cover",
+        ]
+    )
+
+
+def _looks_like_casual_chat(question: str) -> bool:
+    lower_q = str(question or "").strip().lower()
+    if not lower_q:
+        return False
+
+    if any(char.isdigit() for char in lower_q):
+        return False
+
+    conversational_markers = [
+        "what's up",
+        "whats up",
+        "how are you",
+        "hiya",
+        "i am",
+        "i'm",
+        "im ",
+        "good to see you",
+        "nice to see you",
+        "haha",
+        "lol",
+        "thanks",
+        "thank you",
+        "sorry",
+        "okay",
+        "ok",
+        "lazy",
+        "tired",
+        "help me out",
+    ]
+    if any(marker in lower_q for marker in conversational_markers):
+        return True
+
+    tokens = [token for token in re.findall(r"[a-z']+", lower_q) if token]
+    if not tokens:
+        return False
+
+    conversational_tokens = {
+        "i", "am", "im", "i'm", "me", "my", "you", "your", "we", "us",
+        "hey", "hello", "hi", "thanks", "thank", "sorry", "lazy", "tired",
+        "okay", "ok", "haha", "lol", "bro", "hiya", "team", "everyone",
+    }
+    return len(tokens) >= 2 and sum(token in conversational_tokens for token in tokens) >= 2
 
 
 def _generic_question_examples() -> list[str]:
@@ -273,6 +444,51 @@ def _data_coverage_response_for_subject(subject: str) -> dict[str, Any]:
     }
 
 
+def _dataset_coverage_payload() -> dict[str, Any]:
+    ridership_range = get_ridership_date_range_cached()
+    ridership_start = str(ridership_range.get("min_date") or "").strip()
+    ridership_end = str(ridership_range.get("max_date") or "").strip()
+
+    station_loaded = has_rapidrail_od_data_cached()
+    station_range = get_rapidrail_od_date_range_cached() if station_loaded else {}
+    station_start = str(station_range.get("min_date") or "").strip()
+    station_end = str(station_range.get("max_date") or "").strip()
+
+    main_loaded = bool(ridership_start and ridership_end)
+    main_text = (
+        f"Main trip data currently covers {format_date_label(ridership_start)} to "
+        f"{format_date_label(ridership_end)} and shows total passenger trips by transport mode or line for each date."
+        if main_loaded
+        else "Main trip data is not available yet."
+    )
+    station_text = (
+        f"Station-level train data currently covers {format_date_label(station_start)} to "
+        f"{format_date_label(station_end)} and is used for busiest station, station trend, and station comparison questions."
+        if station_loaded and station_start and station_end
+        else "Station-level train data is not loaded yet."
+    )
+
+    return {
+        "main": {
+            "loaded": main_loaded,
+            "startDate": ridership_start,
+            "endDate": ridership_end,
+            "coverageText": main_text,
+        },
+        "station": {
+            "loaded": bool(station_loaded and station_start and station_end),
+            "startDate": station_start,
+            "endDate": station_end,
+            "coverageText": station_text,
+        },
+    }
+
+
+@router.get("/dataset-coverage", response_model=DatasetCoverageResponse)
+def dataset_coverage() -> DatasetCoverageResponse:
+    return DatasetCoverageResponse(**_dataset_coverage_payload())
+
+
 def _definition_response(subject: str) -> Optional[dict[str, Any]]:
     normalized = str(subject or "").strip().lower()
     if normalized == "ridership_term":
@@ -344,6 +560,76 @@ def _help_response() -> dict[str, Any]:
     }
 
 
+def _smalltalk_response(
+    question: str,
+    conversation_context: Optional[str] = None,
+) -> dict[str, Any]:
+    return {
+        "answer": generate_smalltalk_answer(
+            question,
+            conversation_context=conversation_context,
+        ),
+        "summary": "Casual chat handled as a chat-first prompt.",
+        "suggestions": _generic_question_examples(),
+        "intent_family": "smalltalk",
+    }
+
+
+def _unclear_question_response(
+    question: str,
+    conversation_context: Optional[str] = None,
+) -> dict[str, Any]:
+    raw = str(question or "").strip()
+    normalized = re.sub(r"\s+", " ", raw)
+    compact = re.sub(r"[^a-z0-9]+", "", normalized.lower())
+    has_digit = any(char.isdigit() for char in normalized)
+    single_token = len([token for token in normalized.split(" ") if token]) == 1
+    looks_like_random_string = bool(compact) and (
+        has_digit
+        or single_token
+        or len(compact) <= 12
+    )
+    preview = normalized[:40]
+    if len(normalized) > 40:
+        preview = f"{preview}..."
+
+    if looks_like_random_string and preview:
+        fallback_answer = (
+            f'That looks like a random string, "{preview}", not a transport question I can analyze here. '
+            "If you meant something specific, rephrase it, or ask me about passenger-trip trends, busiest modes, station comparisons, or data coverage."
+        )
+    elif preview:
+        fallback_answer = (
+            f'I am not sure what you meant by "{preview}". '
+            "Please rephrase it, or ask me about passenger-trip trends, busiest modes, station comparisons, or data coverage."
+        )
+    else:
+        fallback_answer = (
+            "I am not sure what you meant. Please rephrase it, or ask me about passenger-trip trends, busiest modes, "
+            "station comparisons, or data coverage."
+        )
+
+    return {
+        "answer": generate_unknown_answer(
+            question,
+            conversation_context=conversation_context,
+            fallback_text=fallback_answer,
+        ),
+        "summary": "Clarification requested for unclear input.",
+        "suggestions": _generic_question_examples(),
+        "intent_family": "unknown",
+    }
+
+
+def _text_only_render_meta() -> dict[str, Any]:
+    return {
+        "mode": "none",
+        "showKpis": False,
+        "showCharts": False,
+        "showInsights": False,
+    }
+
+
 def _hybrid_coverage_subject(
     question: str,
     classified_subject: str,
@@ -373,10 +659,52 @@ def _hybrid_soft_intent_response(
 ) -> Optional[dict[str, Any]]:
     intent = classify_chat_intent(question, conversation_context=conversation_context)
     confidence = float(intent.get("confidence", 0.0) or 0.0)
-    if confidence < float(settings.llm.hybrid_intent_confidence_threshold):
+    intent_family = str(intent.get("intent_family", "")).strip().lower()
+    shape = str(intent.get("shape", "")).strip().lower()
+    needs_visual = bool(intent.get("needs_visual"))
+    looks_like_analytics = _looks_like_analytics_request(question)
+
+    if not looks_like_analytics:
+        if _looks_like_casual_chat(question):
+            smalltalk = _smalltalk_response(
+                question,
+                conversation_context=conversation_context,
+            )
+            smalltalk["render_meta"] = _text_only_render_meta()
+            return smalltalk
+
+        if intent_family == "smalltalk" and confidence >= 0.30:
+            smalltalk = _smalltalk_response(
+                question,
+                conversation_context=conversation_context,
+            )
+            smalltalk["render_meta"] = _text_only_render_meta()
+            return smalltalk
+
+        if intent_family == "unknown":
+            clarification = _unclear_question_response(
+                question,
+                conversation_context=conversation_context,
+            )
+            clarification["render_meta"] = _text_only_render_meta()
+            return clarification
+
+        if intent_family == "analytics" and confidence < 0.90:
+            clarification = _unclear_question_response(
+                question,
+                conversation_context=conversation_context,
+            )
+            clarification["summary"] = "Unclear input handled before analytics."
+            clarification["render_meta"] = _text_only_render_meta()
+            return clarification
+
+    threshold = float(settings.llm.hybrid_intent_confidence_threshold)
+    if intent_family in {"smalltalk", "unknown"}:
+        threshold = min(threshold, 0.45)
+
+    if confidence < threshold:
         return None
 
-    intent_family = str(intent.get("intent_family", "")).strip().lower()
     subject = str(intent.get("subject", "")).strip().lower()
 
     if intent_family == "data_coverage":
@@ -389,13 +717,43 @@ def _hybrid_soft_intent_response(
             "start_date": coverage.get("start_date"),
             "end_date": coverage.get("end_date"),
             "scope_label": str(coverage.get("scope_label", "")).strip(),
+            "intent_family": "data_coverage",
+            "render_meta": _text_only_render_meta(),
         }
 
     if intent_family == "definition":
-        return _definition_response(subject)
+        definition = _definition_response(subject)
+        if definition:
+            definition["intent_family"] = "definition"
+            definition["render_meta"] = _text_only_render_meta()
+        return definition
 
     if intent_family == "help":
-        return _help_response()
+        help_response = _help_response()
+        help_response["intent_family"] = "help"
+        help_response["render_meta"] = _text_only_render_meta()
+        return help_response
+
+    if intent_family == "smalltalk":
+        smalltalk = _smalltalk_response(
+            question,
+            conversation_context=conversation_context,
+        )
+        smalltalk["render_meta"] = _text_only_render_meta()
+        return smalltalk
+
+    if (
+        intent_family == "unknown"
+        and not needs_visual
+        and shape in {"clarification", "none", "unknown"}
+        and not looks_like_analytics
+    ):
+        clarification = _unclear_question_response(
+            question,
+            conversation_context=conversation_context,
+        )
+        clarification["render_meta"] = _text_only_render_meta()
+        return clarification
 
     return None
 
@@ -1158,24 +1516,63 @@ def _build_chat_response(
     mode_data: Optional[list[dict[str, Any]]] = None,
     chart_meta: Optional[dict[str, Any]] = None,
     render_meta: Optional[dict[str, Any]] = None,
+    intent_family: str = "",
 ) -> dict[str, Any]:
     safe_kpis = kpis or {"total_ridership": 0, "top_mode": "N/A"}
     safe_trend_data = trend_data or []
     safe_mode_data = mode_data or []
     safe_insight_items = insight_items or []
     safe_chart_meta = chart_meta or {}
-    safe_render_meta = render_meta or {
-        "mode": "none",
-        "showKpis": False,
-        "showCharts": False,
-        "showInsights": False,
-    }
+    if render_meta:
+        safe_render_meta = render_meta
+    else:
+        total_ridership = safe_kpis.get("total_ridership", 0) or 0
+        try:
+            has_total = float(total_ridership) > 0
+        except (TypeError, ValueError):
+            has_total = False
+        top_mode = str(safe_kpis.get("top_mode", "") or "").strip()
+        has_top_mode = bool(top_mode and top_mode != "N/A")
+        has_trend = len(safe_trend_data) > 0
+        mode_count = len(safe_mode_data)
+        has_summary = bool(str(summary or "").strip())
+        has_scope = bool(str(scope_label or "").strip())
+        has_insights = bool(safe_insight_items)
+        show_kpis = has_total or has_top_mode
+        show_insights = has_summary or has_scope or has_insights
+
+        if has_trend and mode_count > 0:
+            mode_name = "trend_comparison"
+            show_charts = True
+        elif has_trend:
+            mode_name = "trend"
+            show_charts = True
+        elif mode_count > 1:
+            mode_name = "comparison"
+            show_charts = True
+        elif mode_count == 1:
+            mode_name = "kpi"
+            show_charts = False
+        elif show_insights:
+            mode_name = "summary"
+            show_charts = False
+        else:
+            mode_name = "none"
+            show_charts = False
+
+        safe_render_meta = {
+            "mode": mode_name,
+            "showKpis": bool(show_kpis),
+            "showCharts": bool(show_charts),
+            "showInsights": bool(show_insights),
+        }
 
     return {
         "session_id": session_id,
         "sql": sql,
         "answer": answer,
         "suggestions": suggestions or [],
+        "intentFamily": str(intent_family or "").strip().lower(),
         "insights": {
             "summary": summary,
             "items": safe_insight_items,
@@ -1220,6 +1617,7 @@ def _store_and_build_response(
     mode_data: Optional[list[dict[str, Any]]] = None,
     chart_meta: Optional[dict[str, Any]] = None,
     render_meta: Optional[dict[str, Any]] = None,
+    intent_family: str = "",
 ) -> dict[str, Any]:
     _append_turn(
         session_id,
@@ -1248,6 +1646,7 @@ def _store_and_build_response(
         mode_data=mode_data,
         chart_meta=chart_meta,
         render_meta=render_meta,
+        intent_family=intent_family,
     )
 
 
@@ -1450,39 +1849,6 @@ def chat(payload: ChatRequest) -> dict:
         recent_focus_type, recent_focus_items = _recent_focus(session_id)
         scope_override = _followup_scope_override(session_id, effective_question)
         requested_rank_count = extract_requested_rank_count(effective_question)
-        if _is_smalltalk_question(payload.question):
-            answer = (
-                "Hello. Ask me about Malaysia transport usage by mode, date, trend, or comparison, "
-                "and I will analyze it for you."
-            )
-            return _store_and_build_response(
-                session_id,
-                payload.question,
-                answer,
-                suggestions=_generic_question_examples(),
-                summary="No insights yet.",
-            )
-        manual_definition = _manual_definition_response(payload.question)
-        if manual_definition:
-            return _store_and_build_response(
-                session_id,
-                payload.question,
-                str(manual_definition.get("answer", "")).strip(),
-                suggestions=manual_definition.get("suggestions"),
-                summary=str(manual_definition.get("summary", "")).strip() or "Definition.",
-            )
-        if _is_data_coverage_question(payload.question):
-            coverage = _data_coverage_response(payload.question)
-            return _store_and_build_response(
-                session_id,
-                payload.question,
-                str(coverage.get("answer", "")).strip(),
-                suggestions=coverage.get("suggestions"),
-                summary=str(coverage.get("summary", "")).strip() or "Data coverage overview.",
-                start_date=coverage.get("start_date"),
-                end_date=coverage.get("end_date"),
-                scope_label=str(coverage.get("scope_label", "")).strip(),
-            )
         hybrid_soft_response = _hybrid_soft_intent_response(
             payload.question,
             conversation_context=conversation_context,
@@ -1498,6 +1864,75 @@ def chat(payload: ChatRequest) -> dict:
                 start_date=hybrid_soft_response.get("start_date"),
                 end_date=hybrid_soft_response.get("end_date"),
                 scope_label=str(hybrid_soft_response.get("scope_label", "")).strip(),
+                render_meta=hybrid_soft_response.get("render_meta"),
+                intent_family=str(hybrid_soft_response.get("intent_family", "")).strip().lower(),
+            )
+        if _is_smalltalk_question(payload.question):
+            smalltalk = _smalltalk_response(
+                payload.question,
+                conversation_context=conversation_context,
+            )
+            return _store_and_build_response(
+                session_id,
+                payload.question,
+                str(smalltalk.get("answer", "")).strip(),
+                suggestions=smalltalk.get("suggestions"),
+                summary=str(smalltalk.get("summary", "")).strip() or "Greeting handled.",
+                render_meta=_text_only_render_meta(),
+                intent_family=str(smalltalk.get("intent_family", "")).strip().lower(),
+            )
+        if _is_unclear_question(payload.question):
+            clarification = _unclear_question_response(
+                payload.question,
+                conversation_context=conversation_context,
+            )
+            return _store_and_build_response(
+                session_id,
+                payload.question,
+                str(clarification.get("answer", "")).strip(),
+                suggestions=clarification.get("suggestions"),
+                summary=str(clarification.get("summary", "")).strip() or "Clarification requested.",
+                render_meta=_text_only_render_meta(),
+                intent_family=str(clarification.get("intent_family", "")).strip().lower(),
+            )
+        manual_definition = _manual_definition_response(payload.question)
+        if manual_definition:
+            return _store_and_build_response(
+                session_id,
+                payload.question,
+                str(manual_definition.get("answer", "")).strip(),
+                suggestions=manual_definition.get("suggestions"),
+                summary=str(manual_definition.get("summary", "")).strip() or "Definition.",
+                render_meta=_text_only_render_meta(),
+                intent_family="definition",
+            )
+        if _is_data_coverage_question(payload.question):
+            coverage = _data_coverage_response(payload.question)
+            return _store_and_build_response(
+                session_id,
+                payload.question,
+                str(coverage.get("answer", "")).strip(),
+                suggestions=coverage.get("suggestions"),
+                summary=str(coverage.get("summary", "")).strip() or "Data coverage overview.",
+                start_date=coverage.get("start_date"),
+                end_date=coverage.get("end_date"),
+                scope_label=str(coverage.get("scope_label", "")).strip(),
+                render_meta=_text_only_render_meta(),
+                intent_family="data_coverage",
+            )
+        if not _looks_like_analytics_request(payload.question):
+            clarification = _unclear_question_response(
+                payload.question,
+                conversation_context=conversation_context,
+            )
+            return _store_and_build_response(
+                session_id,
+                payload.question,
+                str(clarification.get("answer", "")).strip(),
+                suggestions=clarification.get("suggestions"),
+                summary=str(clarification.get("summary", "")).strip() or "Clarification requested.",
+                render_meta=_text_only_render_meta(),
+                intent_family=str(clarification.get("intent_family", "")).strip().lower(),
             )
         if requested_rank_count and requested_rank_count > MAX_SUPPORTED_RANK_LIMIT:
             scope_label = str((scope_override or {}).get("scope_label", "")).strip()
@@ -1629,6 +2064,7 @@ def chat(payload: ChatRequest) -> dict:
                 trend_data=relationship_result.get("trend_data"),
                 mode_data=relationship_result.get("mode_data"),
                 chart_meta=relationship_result.get("chart_meta"),
+                intent_family="analytics",
             )
         if (
             is_station_question
@@ -1762,6 +2198,7 @@ def chat(payload: ChatRequest) -> dict:
             trend_data=trend_data,
             mode_data=mode_data,
             render_meta=render_meta,
+            intent_family="analytics",
         )
     except Exception as exc:
         logger.exception("Chat request failed: %s", exc)

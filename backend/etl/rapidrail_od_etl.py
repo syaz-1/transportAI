@@ -1,10 +1,17 @@
 import logging
+from datetime import date, datetime
 from typing import Any, Optional
 
 import pandas as pd
 
 from backend.config import settings
-from backend.etl.oracle_loader import clear_rapidrail_od_table, upsert_rapidrail_od_batch
+from backend.etl.oracle_loader import (
+    clear_rapidrail_od_table,
+    get_rapidrail_od_date_bounds,
+    has_rapidrail_od_rows_in_range,
+    insert_rapidrail_od_batch,
+    upsert_rapidrail_od_batch,
+)
 
 logger = logging.getLogger(__name__)
 _DATA = settings.data
@@ -79,6 +86,46 @@ def _chunk_rows(
         yield rows[idx : idx + size]
 
 
+def _resolve_requested_date_bounds(
+    from_year: int,
+    to_year: int,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> tuple[date, date]:
+    effective_start = pd.Timestamp(start_date).date() if start_date else date(int(from_year), 1, 1)
+    effective_end = pd.Timestamp(end_date).date() if end_date else date(int(to_year), 12, 31)
+    return effective_start, effective_end
+
+
+def _should_use_insert_only(
+    from_year: int,
+    to_year: int,
+    replace_existing: bool = False,
+    start_date: Optional[str] = None,
+    end_date: Optional[str] = None,
+) -> bool:
+    if replace_existing:
+        return True
+
+    current_min, current_max = get_rapidrail_od_date_bounds()
+    if current_min is None or current_max is None:
+        return True
+
+    requested_start, requested_end = _resolve_requested_date_bounds(
+        from_year=from_year,
+        to_year=to_year,
+        start_date=start_date,
+        end_date=end_date,
+    )
+
+    current_min_date = current_min.date() if isinstance(current_min, datetime) else current_min
+    current_max_date = current_max.date() if isinstance(current_max, datetime) else current_max
+    if requested_end < current_min_date or requested_start > current_max_date:
+        return True
+
+    return not has_rapidrail_od_rows_in_range(requested_start, requested_end)
+
+
 def run_rapidrail_od_ingest(
     from_year: int,
     to_year: Optional[int] = None,
@@ -92,6 +139,18 @@ def run_rapidrail_od_ingest(
 
     if replace_existing:
         clear_rapidrail_od_table()
+
+    insert_only = _should_use_insert_only(
+        from_year=int(from_year),
+        to_year=end_year,
+        replace_existing=replace_existing,
+        start_date=start_date,
+        end_date=end_date,
+    )
+    logger.info(
+        "Rapid Rail OD load strategy: %s",
+        "insert-only append" if insert_only else "merge/upsert",
+    )
 
     total_rows = 0
     success_batches = 0
@@ -109,9 +168,13 @@ def run_rapidrail_od_ingest(
             if not rows:
                 continue
 
-            for batch in _chunk_rows(rows):
+            row_batches = [rows] if insert_only else _chunk_rows(rows)
+            for batch in row_batches:
                 try:
-                    upsert_rapidrail_od_batch(batch)
+                    if insert_only:
+                        insert_rapidrail_od_batch(batch)
+                    else:
+                        upsert_rapidrail_od_batch(batch)
                     success_batches += 1
                 except Exception:
                     failed_batches += 1

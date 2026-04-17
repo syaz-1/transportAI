@@ -11,6 +11,13 @@ const ISSUE_OPTIONS = [
   { value: 'other', label: 'Other' }
 ]
 
+const STARTER_PROMPTS = [
+  'Which mode had the highest passenger trips this year?',
+  'Show the monthly trend for 2025.',
+  'Which station is the busiest this year?',
+  'Compare the last 2 weeks of passenger trips.'
+]
+
 function FeedbackComposer({ message, onSubmitFeedback, loading }) {
   const [expanded, setExpanded] = useState(false)
   const [issueType, setIssueType] = useState('wrong_answer')
@@ -124,8 +131,65 @@ function FeedbackComposer({ message, onSubmitFeedback, loading }) {
   )
 }
 
+function buildCoverageLine(label, startDate, endDate) {
+  return `${label} ${formatCoverageRange(startDate, endDate)}`
+}
+
+function formatCoverageRange(startDate, endDate) {
+  if (!startDate || !endDate) {
+    return 'Not loaded'
+  }
+
+  return `${formatCoverageDate(startDate)} to ${formatCoverageDate(endDate)}`
+}
+
+function summarizeSource(source) {
+  const normalized = String(source || '').trim()
+  if (!normalized) {
+    return 'Not available'
+  }
+
+  return normalized.split(',')[0].trim().replace(/\.$/, '')
+}
+
+function buildCoverageTooltip(datasetCoverage) {
+  return [
+    buildCoverageLine('Main trips', datasetCoverage?.main?.startDate, datasetCoverage?.main?.endDate),
+    buildCoverageLine('Station data', datasetCoverage?.station?.startDate, datasetCoverage?.station?.endDate),
+    `Source: ${publicConfig.dataset.source}`,
+    `Best for: ${publicConfig.dataset.bestFor}`,
+    `Not ideal for: ${publicConfig.dataset.unavailable}`
+  ].join('\n')
+}
+
+function formatCoverageDate(value) {
+  if (!value) return 'Not loaded'
+
+  const parsed = new Date(`${value}T00:00:00`)
+  if (Number.isNaN(parsed.getTime())) {
+    return value
+  }
+
+  return parsed.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  })
+}
+
+function shouldShowFeedback(message) {
+  const intentFamily = String(message?.intentFamily || '').trim().toLowerCase()
+
+  if (!message?.sourceQuestion || intentFamily === 'smalltalk') {
+    return false
+  }
+
+  return Boolean(String(message.text || '').trim())
+}
+
 function ChatPanel({
   messages,
+  datasetCoverage,
   onSend,
   onNewChat,
   onOpenAdminReview,
@@ -158,11 +222,11 @@ function ChatPanel({
     <section className="chat-panel" aria-label="Chat panel">
       <header className="chat-header">
         <div className="chat-header-top">
-          <div>
-            <p className="chat-tag">Stakeholder Briefing</p>
-            <h2>{publicConfig.app.assistantName}</h2>
+          <div className="chat-heading-line">
+            <h2>{publicConfig.app.name}</h2>
+            <span className="chat-heading-meta">Transport intelligence assistant</span>
           </div>
-          <div>
+          <div className="chat-header-actions">
             <button
               type="button"
               className="new-chat-btn"
@@ -183,28 +247,53 @@ function ChatPanel({
             ) : null}
           </div>
         </div>
-        <p>{publicConfig.chat.description}</p>
-        <div className="dataset-note" aria-label="Dataset scope disclaimer">
-          <p className="dataset-note-title">{publicConfig.dataset.noteTitle}</p>
-          <p>
-            {publicConfig.dataset.mainCoverage}
-          </p>
-          <p>
-            {publicConfig.dataset.stationCoverage}
-          </p>
-          <p>
-            Source: <strong>{publicConfig.dataset.source}</strong>
-          </p>
-          <p>
-            Best for: {publicConfig.dataset.bestFor}
-          </p>
-          <p>
-            Not available yet: <strong>{publicConfig.dataset.unavailable}</strong>
-          </p>
+        <div
+          className="chat-coverage-bar"
+          aria-label="Dataset scope disclaimer"
+          title={buildCoverageTooltip(datasetCoverage)}
+        >
+          <span className="chat-coverage-segment">
+            <span className="chat-coverage-label">Main trips</span>
+            <span className="chat-coverage-value">
+              {formatCoverageRange(datasetCoverage?.main?.startDate, datasetCoverage?.main?.endDate)}
+            </span>
+          </span>
+          <span className="chat-coverage-separator" aria-hidden="true">•</span>
+          <span className="chat-coverage-segment">
+            <span className="chat-coverage-label">Station data</span>
+            <span className="chat-coverage-value">
+              {formatCoverageRange(datasetCoverage?.station?.startDate, datasetCoverage?.station?.endDate)}
+            </span>
+          </span>
+          <span className="chat-coverage-separator" aria-hidden="true">•</span>
+          <span className="chat-coverage-segment">
+            <span className="chat-coverage-label">Source</span>
+            <span className="chat-coverage-value">{summarizeSource(publicConfig.dataset.source)}</span>
+          </span>
         </div>
       </header>
 
       <div className="chat-messages" ref={messagesRef}>
+        {messages.length === 0 ? (
+          <div className="chat-empty-state">
+            <p className="chat-empty-tag">Quick Start</p>
+            <h3>{publicConfig.chat.introText}</h3>
+            <p>Start with one of these common tasks.</p>
+            <div className="suggestion-row" aria-label="Starter questions">
+              {STARTER_PROMPTS.map((prompt) => (
+                <button
+                  key={prompt}
+                  type="button"
+                  className="suggestion-chip"
+                  onClick={() => onSend(prompt)}
+                  disabled={loading}
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
         {messages.map((message) => (
           <div key={message.id} className="chat-message-group">
             <div
@@ -212,7 +301,9 @@ function ChatPanel({
             >
               {message.text}
             </div>
-            {message.role === 'assistant' && hasDisplayableAnalytics(message.analytics) ? (
+            {message.role === 'assistant'
+            && hasDisplayableAnalytics(message.analytics)
+            && !(Array.isArray(pinnedMessageIds) && pinnedMessageIds.includes(message.id)) ? (
               <AnalyticsPanel
                 analytics={message.analytics}
                 variant="inline"
@@ -228,21 +319,28 @@ function ChatPanel({
               />
             ) : null}
             {message.role === 'assistant' && Array.isArray(message.suggestions) && message.suggestions.length > 0 ? (
-              <div className="suggestion-row" aria-label="Suggested follow-up questions">
-                {message.suggestions.map((suggestion) => (
-                  <button
-                    key={`${message.id}-${suggestion}`}
-                    type="button"
-                    className="suggestion-chip"
-                    onClick={() => onSend(suggestion)}
-                    disabled={loading}
-                  >
-                    {suggestion}
-                  </button>
-                ))}
+              <div className="suggestion-block">
+                <p className="suggestion-label">
+                  {String(message.intentFamily || '').trim().toLowerCase() === 'smalltalk'
+                    ? 'Quick start'
+                    : 'Try next'}
+                </p>
+                <div className="suggestion-row" aria-label="Suggested follow-up questions">
+                  {message.suggestions.map((suggestion) => (
+                    <button
+                      key={`${message.id}-${suggestion}`}
+                      type="button"
+                      className="suggestion-chip"
+                      onClick={() => onSend(suggestion)}
+                      disabled={loading}
+                    >
+                      {suggestion}
+                    </button>
+                  ))}
+                </div>
               </div>
             ) : null}
-            {message.role === 'assistant' && typeof onSubmitFeedback === 'function' ? (
+            {message.role === 'assistant' && typeof onSubmitFeedback === 'function' && shouldShowFeedback(message) ? (
               <FeedbackComposer
                 message={message}
                 onSubmitFeedback={onSubmitFeedback}

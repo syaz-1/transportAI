@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
-import { sendChatFeedback, sendChatMessage } from '../api/client'
+import { fetchDatasetCoverage, sendChatFeedback, sendChatMessage } from '../api/client'
 import publicConfig from '../config'
 import ChatPanel from '../components/ChatPanel'
 import Dashboard from '../components/Dashboard'
@@ -14,7 +14,8 @@ function createMessage(
   suggestions = [],
   analytics = null,
   sourceQuestion = '',
-  sql = ''
+  sql = '',
+  intentFamily = ''
 ) {
   return {
     id: `${role}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
@@ -24,6 +25,7 @@ function createMessage(
     analytics,
     sourceQuestion,
     sql,
+    intentFamily,
     feedback: {
       status: 'idle',
       feedbackType: '',
@@ -76,16 +78,42 @@ function createSessionId() {
   return `session-${Date.now()}-${Math.random().toString(16).slice(2)}`
 }
 
-const INITIAL_ASSISTANT_TEXT = publicConfig.chat.introText
-
 function ChatPage({ onOpenAdminReview }) {
   const [sessionId, setSessionId] = useState(createSessionId)
-  const [messages, setMessages] = useState([
-    createMessage('assistant', INITIAL_ASSISTANT_TEXT)
-  ])
+  const [messages, setMessages] = useState([])
+  const [datasetCoverage, setDatasetCoverage] = useState(null)
   const [pinnedAnalyses, setPinnedAnalyses] = useState([])
+  const [isPinnedTrayOpen, setIsPinnedTrayOpen] = useState(false)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+
+  useEffect(() => {
+    let active = true
+
+    async function loadDatasetCoverage() {
+      try {
+        const data = await fetchDatasetCoverage()
+        if (active) {
+          setDatasetCoverage(data)
+        }
+      } catch (requestError) {
+        if (active) {
+          setDatasetCoverage(null)
+        }
+      }
+    }
+
+    loadDatasetCoverage()
+    return () => {
+      active = false
+    }
+  }, [])
+
+  useEffect(() => {
+    if (pinnedAnalyses.length === 0) {
+      setIsPinnedTrayOpen(false)
+    }
+  }, [pinnedAnalyses.length])
 
   const handleSend = async (question) => {
     const userMessage = createMessage('user', question)
@@ -110,7 +138,8 @@ function ChatPage({ onOpenAdminReview }) {
         suggestions,
         hasDisplayableAnalytics(analytics) ? analytics : null,
         question,
-        data?.sql || ''
+        data?.sql || '',
+        String(data?.intentFamily || '').trim().toLowerCase()
       )
 
       setMessages((prev) => [...prev, assistantMessage])
@@ -131,11 +160,13 @@ function ChatPage({ onOpenAdminReview }) {
       return
     }
 
+    if (pinnedAnalyses.some((item) => item.messageId === message.id)) {
+      setIsPinnedTrayOpen(true)
+      return
+    }
+
+    setIsPinnedTrayOpen(true)
     setPinnedAnalyses((prev) => {
-      const existing = prev.find((item) => item.messageId === message.id)
-      if (existing) {
-        return prev
-      }
       const next = [
         ...prev,
         {
@@ -154,6 +185,7 @@ function ChatPage({ onOpenAdminReview }) {
 
   const handleClearPinned = () => {
     setPinnedAnalyses([])
+    setIsPinnedTrayOpen(false)
   }
 
   const handleSubmitFeedback = async (messageId, payload) => {
@@ -208,20 +240,24 @@ function ChatPage({ onOpenAdminReview }) {
 
   const handleNewChat = () => {
     setSessionId(createSessionId())
-    setMessages([createMessage('assistant', INITIAL_ASSISTANT_TEXT)])
+    setMessages([])
     setPinnedAnalyses([])
+    setIsPinnedTrayOpen(false)
     setError('')
     setLoading(false)
   }
 
   const pinnedMessageIds = pinnedAnalyses.map((item) => item.messageId)
-  const layoutClassName = pinnedAnalyses.length > 0 ? 'layout layout-with-panel' : 'layout layout-chat-only'
+  const layoutClassName = pinnedAnalyses.length > 0
+    ? `layout ${isPinnedTrayOpen ? 'layout-with-panel' : 'layout-with-collapsed-panel'}`
+    : 'layout layout-chat-only'
 
   return (
     <main className={layoutClassName}>
       <div className="left-pane">
         <ChatPanel
           messages={messages}
+          datasetCoverage={datasetCoverage}
           onSend={handleSend}
           onNewChat={handleNewChat}
           onOpenAdminReview={onOpenAdminReview}
@@ -236,11 +272,13 @@ function ChatPage({ onOpenAdminReview }) {
       </div>
 
       {pinnedAnalyses.length > 0 ? (
-        <div className="right-pane">
+        <div className={`right-pane ${isPinnedTrayOpen ? 'right-pane-open' : 'right-pane-collapsed'}`}>
           <Dashboard
             pinnedItems={pinnedAnalyses}
             onRemove={handleUnpinAnalytics}
             onClear={handleClearPinned}
+            isOpen={isPinnedTrayOpen}
+            onToggleOpen={() => setIsPinnedTrayOpen((prev) => !prev)}
           />
         </div>
       ) : null}

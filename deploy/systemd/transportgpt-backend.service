@@ -1,0 +1,15 @@
+[Unit]
+Description=TransitGPT Malaysia FastAPI backend
+After=network.target
+
+[Service]
+Type=simple
+User=opc
+Group=opc
+WorkingDirectory=/home/opc/hackaton/transportai/transportAI
+ExecStart=/home/opc/hackaton/transportai/transportAI/.venv39/bin/uvicorn backend.main:app --host 127.0.0.1 --port 9000
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

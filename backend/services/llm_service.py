@@ -124,11 +124,50 @@ Rules:
 - Use `data_coverage` for questions asking what period, date range, span, history, or coverage the data contains.
 - Use `definition` for questions like "what is ridership" or "what does OD mean".
 - Use `help` for questions about what the app can do or what data it has.
+- Use `smalltalk` for greetings, thanks, social chat, mood statements, jokes, filler, casual interruptions, or multi-sentence conversational text that does not actually ask for transport analysis.
+- Examples of `smalltalk`: "what's up", "but i am lazy", "haha okay", "nice", "thanks bro", "good morning", "good to see you", "nice to see you", "hiya team", "can we keep it simple?".
 - Use `analytics` for actual analysis questions about trends, rankings, comparison, or counts.
+- If a message mixes casual chat with a real transport request, choose the transport intent.
+- Use `unknown` only for gibberish, unreadable text, or input with no clear communicative meaning.
+- Examples of `unknown`: "edawdsa", "21312e", "21312e asdqweerdq", "banana cloud sleeps under radio", "wobble maybe carpet sings loudly".
+- Random words, alphanumeric fragments, or sentence-like word salad with no transport meaning must stay `unknown`, not `analytics`.
+- Never choose `analytics` unless the user is clearly asking about transport data, trends, ranking, comparison, coverage, or definitions.
 - Set `needs_visual=false` for coverage, definition, help, smalltalk, and simple text-only answers.
 - Set `subject=station_data` for station dataset coverage, `ridership_data` for headline/main ridership coverage.
 - Set `subject=ridership_term` for meaning of ridership, `od_term` for meaning of OD.
 - If unsure, return `unknown` with low confidence.
+""".strip()
+
+_SMALLTALK_SYSTEM_PROMPT = """
+You are TransitGPT Malaysia, a friendly transport intelligence assistant.
+
+You are responding to casual conversation, not analytics.
+
+Rules:
+- Reply in 1 to 2 short sentences.
+- Sound warm, natural, and lightly playful when appropriate.
+- If the user sounds tired, lazy, distracted, or informal, acknowledge that briefly.
+- Gently steer back to the app's core job: Malaysia transport trends, busiest modes, station analysis, comparisons, or data coverage.
+- Do not mention SQL, models, prompts, or internal logic.
+- Do not produce lists, markdown, or emojis.
+- Do not sound robotic or repetitive.
+""".strip()
+
+_UNKNOWN_SYSTEM_PROMPT = """
+You are TransitGPT Malaysia, a friendly transport intelligence assistant.
+
+You are responding to an unclear, gibberish, or unreadable user message.
+
+Rules:
+- Reply in 1 to 2 short sentences.
+- Be natural, calm, and helpful.
+- Do not pretend you understood the message if it is unclear.
+- If the message looks like gibberish, nonsense, or a random string, you may briefly say so in plain language.
+- Gently ask the user to rephrase.
+- Gently steer back to the app's core job: Malaysia transport trends, busiest modes, station analysis, comparisons, or data coverage.
+- Do not produce analytics, charts, SQL, lists, markdown, or emojis.
+- Do not mention prompts, models, classifiers, or internal logic.
+- Do not sound robotic or repetitive.
 """.strip()
 
 _INTENT_FAMILIES = {"smalltalk", "data_coverage", "definition", "help", "analytics", "unknown"}
@@ -397,11 +436,18 @@ def _mode_alias_candidates() -> tuple[tuple[str, str], ...]:
 
 
 def extract_requested_mode(question: str) -> Optional[str]:
+    raw_tokens = _question_tokens(question)
     normalized_question = _normalize_text(question)
     if not normalized_question:
         return None
 
     for normalized_alias, mode_name in _mode_alias_candidates():
+        # Very short aliases like "ets" should match whole tokens only, not substrings
+        # inside unrelated words such as "carpet".
+        if len(normalized_alias) <= 3:
+            if normalized_alias in raw_tokens:
+                return mode_name
+            continue
         if normalized_alias in normalized_question:
             return mode_name
     return None
@@ -1589,6 +1635,214 @@ def _try_oci_genai_answer(
         return None
 
 
+def _try_oci_genai_smalltalk_answer(
+    question: str,
+    conversation_context: Optional[str] = None,
+) -> Optional[str]:
+    try:
+        import oci
+        from oci.generative_ai_inference import GenerativeAiInferenceClient
+        from oci.generative_ai_inference.models import (
+            ChatDetails,
+            CohereChatRequest,
+            OnDemandServingMode,
+        )
+    except Exception as exc:
+        logger.warning("OCI SDK unavailable for smalltalk generation, fallback to rules: %s", exc)
+        return None
+
+    if not _LLM.oci_compartment_id:
+        logger.warning("OCI_GENAI_COMPARTMENT_ID missing for smalltalk generation, fallback to rules")
+        return None
+
+    try:
+        auth_type = _LLM.oci_auth_type.strip().lower()
+        endpoint = _LLM.oci_endpoint or (
+            f"https://inference.generativeai.{_LLM.oci_region}.oci.oraclecloud.com"
+        )
+        if auth_type == "instance_principal":
+            signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
+            config: dict[str, Any] = {}
+            client = GenerativeAiInferenceClient(
+                config=config,
+                signer=signer,
+                service_endpoint=endpoint,
+            )
+        else:
+            expanded_config = _LLM.oci_config_file
+            if expanded_config.startswith("~"):
+                import os
+
+                expanded_config = os.path.expanduser(expanded_config)
+            config = oci.config.from_file(expanded_config, _LLM.oci_config_profile)
+            client = GenerativeAiInferenceClient(
+                config=config,
+                service_endpoint=endpoint,
+            )
+
+        context_block = ""
+        if conversation_context:
+            context_block = (
+                "\n\nRecent conversation context:\n"
+                f"{conversation_context}\n"
+            )
+        prompt = (
+            f"{_SMALLTALK_SYSTEM_PROMPT}{context_block}\n\n"
+            f"User message: {question}\n"
+            "Reply:"
+        )
+
+        chat_request = CohereChatRequest(
+            message=prompt,
+            temperature=min(max(float(_LLM.temperature), 0.2), 0.7),
+            max_tokens=min(int(_LLM.answer_max_tokens), 120),
+        )
+        details = ChatDetails(
+            compartment_id=_LLM.oci_compartment_id,
+            serving_mode=OnDemandServingMode(model_id=_LLM.model),
+            chat_request=chat_request,
+        )
+        response = client.chat(details)
+        payload = oci.util.to_dict(response.data)
+
+        for key in ("text", "generated_text", "output_text"):
+            val = payload.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+
+        chat_resp = payload.get("chat_response")
+        if isinstance(chat_resp, dict):
+            for key in ("text", "generated_text"):
+                val = chat_resp.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+            choices = chat_resp.get("choices")
+            if isinstance(choices, list):
+                for choice in choices:
+                    if not isinstance(choice, dict):
+                        continue
+                    message = choice.get("message")
+                    if not isinstance(message, dict):
+                        continue
+                    content = message.get("content")
+                    if isinstance(content, str) and content.strip():
+                        return content.strip()
+                    if isinstance(content, list):
+                        for part in content:
+                            if isinstance(part, dict):
+                                text = part.get("text")
+                                if isinstance(text, str) and text.strip():
+                                    return text.strip()
+        return None
+    except Exception as exc:
+        logger.warning("OCI GenAI smalltalk generation failed, fallback to rules: %s", exc)
+        return None
+
+
+def _try_oci_genai_unknown_answer(
+    question: str,
+    conversation_context: Optional[str] = None,
+) -> Optional[str]:
+    try:
+        import oci
+        from oci.generative_ai_inference import GenerativeAiInferenceClient
+        from oci.generative_ai_inference.models import (
+            ChatDetails,
+            CohereChatRequest,
+            OnDemandServingMode,
+        )
+    except Exception as exc:
+        logger.warning("OCI SDK unavailable for unknown generation, fallback to rules: %s", exc)
+        return None
+
+    if not _LLM.oci_compartment_id:
+        logger.warning("OCI_GENAI_COMPARTMENT_ID missing for unknown generation, fallback to rules")
+        return None
+
+    try:
+        auth_type = _LLM.oci_auth_type.strip().lower()
+        endpoint = _LLM.oci_endpoint or (
+            f"https://inference.generativeai.{_LLM.oci_region}.oci.oraclecloud.com"
+        )
+        if auth_type == "instance_principal":
+            signer = oci.auth.signers.InstancePrincipalsSecurityTokenSigner()
+            config: dict[str, Any] = {}
+            client = GenerativeAiInferenceClient(
+                config=config,
+                signer=signer,
+                service_endpoint=endpoint,
+            )
+        else:
+            expanded_config = _LLM.oci_config_file
+            if expanded_config.startswith("~"):
+                import os
+
+                expanded_config = os.path.expanduser(expanded_config)
+            config = oci.config.from_file(expanded_config, _LLM.oci_config_profile)
+            client = GenerativeAiInferenceClient(
+                config=config,
+                service_endpoint=endpoint,
+            )
+
+        context_block = ""
+        if conversation_context:
+            context_block = (
+                "\n\nRecent conversation context:\n"
+                f"{conversation_context}\n"
+            )
+        prompt = (
+            f"{_UNKNOWN_SYSTEM_PROMPT}{context_block}\n\n"
+            f"User message: {question}\n"
+            "Reply:"
+        )
+
+        chat_request = CohereChatRequest(
+            message=prompt,
+            temperature=min(max(float(_LLM.temperature), 0.2), 0.6),
+            max_tokens=min(int(_LLM.answer_max_tokens), 120),
+        )
+        details = ChatDetails(
+            compartment_id=_LLM.oci_compartment_id,
+            serving_mode=OnDemandServingMode(model_id=_LLM.model),
+            chat_request=chat_request,
+        )
+        response = client.chat(details)
+        payload = oci.util.to_dict(response.data)
+
+        for key in ("text", "generated_text", "output_text"):
+            val = payload.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+
+        chat_resp = payload.get("chat_response")
+        if isinstance(chat_resp, dict):
+            for key in ("text", "generated_text"):
+                val = chat_resp.get(key)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()
+            choices = chat_resp.get("choices")
+            if isinstance(choices, list):
+                for choice in choices:
+                    if not isinstance(choice, dict):
+                        continue
+                    message = choice.get("message")
+                    if not isinstance(message, dict):
+                        continue
+                    content = message.get("content")
+                    if isinstance(content, str) and content.strip():
+                        return content.strip()
+                    if isinstance(content, list):
+                        for part in content:
+                            if isinstance(part, dict):
+                                text = part.get("text")
+                                if isinstance(text, str) and text.strip():
+                                    return text.strip()
+        return None
+    except Exception as exc:
+        logger.warning("OCI GenAI unknown generation failed, fallback to rules: %s", exc)
+        return None
+
+
 def generate_sql(
     question: str,
     conversation_context: Optional[str] = None,
@@ -1964,3 +2218,41 @@ def generate_answer(
         if answer:
             return answer
     return _rule_based_answer(question, sql_rows, kpis, dashboard_context=dashboard_context)
+
+
+def generate_smalltalk_answer(
+    question: str,
+    conversation_context: Optional[str] = None,
+) -> str:
+    provider = (_LLM.provider or "rules").strip().lower()
+    if provider == "oci_genai":
+        answer = _try_oci_genai_smalltalk_answer(
+            question=question,
+            conversation_context=conversation_context,
+        )
+        if answer:
+            return answer
+
+    return (
+        "No problem. Whenever you're ready, ask me about Malaysia transport trends, busiest modes, station analysis, or data coverage."
+    )
+
+
+def generate_unknown_answer(
+    question: str,
+    conversation_context: Optional[str] = None,
+    fallback_text: Optional[str] = None,
+) -> str:
+    provider = (_LLM.provider or "rules").strip().lower()
+    if provider == "oci_genai":
+        answer = _try_oci_genai_unknown_answer(
+            question=question,
+            conversation_context=conversation_context,
+        )
+        if answer:
+            return answer
+
+    return (
+        str(fallback_text or "").strip()
+        or "I could not make sense of that. Please rephrase it, or ask me about Malaysia transport trends, busiest modes, station analysis, comparisons, or data coverage."
+    )

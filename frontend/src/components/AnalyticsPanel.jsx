@@ -94,6 +94,7 @@ function AnalyticsPanel({
   variant = 'inline',
   onPin,
   onClear,
+  clearLabel = 'Close',
   isPinned = false,
   pinDisabled = false,
   pinDisabledReason = '',
@@ -148,7 +149,7 @@ function AnalyticsPanel({
               className="analytics-action-btn analytics-action-btn-secondary"
               onClick={onClear}
             >
-              Close
+              {clearLabel}
             </button>
           ) : null}
         </div>

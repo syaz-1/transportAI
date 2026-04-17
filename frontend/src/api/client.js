@@ -11,6 +11,11 @@ export async function sendChatMessage(question, sessionId) {
   return response.data
 }
 
+export async function fetchDatasetCoverage() {
+  const response = await api.get('/dataset-coverage')
+  return response.data
+}
+
 export async function sendChatFeedback(payload) {
   const response = await api.post('/feedback', payload)
   return response.data
